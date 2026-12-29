@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Commit Letters</title>
+<meta name="claude:search" content="A text-to-contribution-graph generator. Type a few words and they appear as coloured dots on a year-long activity grid, on one or two lines depending on length. Pick colours, add background activity, paint single dots, and save the result as a PNG or as data for making dated Git commits. Also known as a contribution graph text maker or commit art generator.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#aceebb,#04260f);--ink:light-dark(#06280f,#d3f8da);--soft:color-mix(in srgb,var(--ink) 11%,transparent);--line:color-mix(in srgb,var(--ink) 55%,transparent)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:clamp(20px,3vw,40px) max(16px,3vw) 56px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+h1{font:600 clamp(32px,5vw,46px)/1.05 "Pixelify Sans",ui-monospace,monospace;margin:0}
+header p{margin:6px 0 0;max-width:60ch}
+label,legend{font-weight:600;font-size:15px;padding:0}
+textarea,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--soft);border:2px solid var(--line);border-radius:8px;padding:10px 14px;margin-top:6px;display:block}
+textarea{font-size:clamp(20px,3vw,28px);line-height:1.3;font-weight:500;resize:none;height:calc(2.6em + 24px)}
+::placeholder{color:inherit;opacity:.7}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:600 16px/1.2 "Instrument Sans",system-ui,sans-serif;color:inherit;background:var(--soft);border:0;border-radius:8px;min-height:44px;padding:10px 14px;cursor:pointer}
+button:hover{background:color-mix(in srgb,var(--ink) 20%,transparent)}
+button:disabled{opacity:.45;cursor:default}
+button.go{background:var(--ink);color:var(--bg);padding-inline:24px}
+#card{display:block;width:100%;height:auto;cursor:pointer;touch-action:manipulation}
+#status{margin:0;flex:1 1 260px}
+#opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:22px 32px;padding-top:20px;border-top:2px solid var(--line)}
+fieldset{border:0;margin:0;padding:0}
+fieldset .row{margin-top:6px}
+.pick{position:relative;display:inline-flex;align-items:center;gap:3px;min-height:44px;padding:8px 14px;border-radius:8px;background:var(--soft);cursor:pointer;font-weight:500}
+.pick input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.pick:has(:checked){background:var(--ink);color:var(--bg)}
+.pick:has(:focus-visible){outline:3px solid var(--ink);outline-offset:3px}
+.pick i{width:13px;height:13px;border-radius:3px}
+#pal .pick{padding:8px 11px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);display:block}
+dialog{border:0;border-radius:12px;padding:20px;width:min(92vw,900px);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog img{display:block;width:100%;margin:12px 0}
+dialog p{margin:0}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Commit Letters</h1><p>Write something and watch a year of activity spell it out.</p></header>
+<div>
+<label for="text">Your words</label>
+<textarea id="text" rows="2" maxlength="60" spellcheck="false" autocomplete="off"></textarea>
+</div>
+<div class="row" id="ideas" aria-label="Ideas and symbols"></div>
+<canvas id="card" role="img"></canvas>
+<div class="row">
+<p id="status" role="status"></p>
+<button id="undo">Undo dot</button>
+<button id="shuffle">Shuffle dots</button>
+<button id="git">Save for Git</button>
+<button id="save" class="go">Save PNG</button>
+</div>
+<form id="opts">
+<fieldset id="pal"><legend>Colours</legend><div class="row"></div></fieldset>
+<fieldset><legend>Card</legend><div class="row" data-radio="mode" data-v="light:Light,dark:Dark"></div></fieldset>
+<fieldset><legend>Letter size</legend><div class="row" data-radio="size" data-v="auto:Auto,tall:Tall,small:Small"></div></fieldset>
+<fieldset><legend>Letter shades</legend><div class="row" data-radio="shade" data-v="mixed:Mixed,solid:Solid"></div></fieldset>
+<fieldset><legend>In the picture</legend><div class="row" data-radio="frame" data-v="full:Full card,dots:Dots only"></div></fieldset>
+<fieldset><legend>PNG size</legend><div class="row" data-radio="scale" data-v="2:Standard,4:Large"></div></fieldset>
+<div><label for="noise">Background activity</label><input type="range" id="noise" min="0" max="70" step="5"></div>
+<div><label for="cap">Caption</label><input type="text" id="cap" maxlength="80" autocomplete="off"></div>
+</form>
+</main>
+<dialog id="dlg" aria-labelledby="dlgt"><p id="dlgt"><b>Your picture is ready.</b> Right-click it, or press and hold on a phone, to save it.</p><img id="dlgi" alt=""><button id="dlgx">Close</button></dialog>
+<script>
+{
+const $=i=>document.getElementById(i);
+// Glyphs: rows split by "/", "#" is a lit dot. TALL fills all 7 days, SMALL uses 5.
+const parse=s=>Object.fromEntries(s.trim().split('\n').map(l=>[l[0],l.slice(2).split('/')]));
+const TALL=parse(`
+A .##./#..#/#..#/####/#..#/#..#/#..#
+B ###./#..#/#..#/###./#..#/#..#/###.
+C .##./#..#/#.../#.../#.../#..#/.##.
+D ###./#..#/#..#/#..#/#..#/#..#/###.
+E ####/#.../#.../###./#.../#.../####
+F ####/#.../#.../###./#.../#.../#...
+G .##./#..#/#.../#.##/#..#/#..#/.###
+H #..#/#..#/#..#/####/#..#/#..#/#..#
+I ###/.#./.#./.#./.#./.#./###
+J ..##/...#/...#/...#/...#/#..#/.##.
+K #..#/#..#/#.#./##../#.#./#..#/#..#
+L #.../#.../#.../#.../#.../#.../####
+M #...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#
+N #..#/##.#/##.#/#.##/#.##/#..#/#..#
+O .##./#..#/#..#/#..#/#..#/#..#/.##.
+P ###./#..#/#..#/###./#.../#.../#...
+Q .##./#..#/#..#/#..#/#..#/#.#./.#.#
+R ###./#..#/#..#/###./#.#./#..#/#..#
+S .###/#.../#.../.##./...#/...#/###.
+T #####/..#../..#../..#../..#../..#../..#..
+U #..#/#..#/#..#/#..#/#..#/#..#/.##.
+V #...#/#...#/#...#/#...#/.#.#./.#.#./..#..
+W #...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#
+X #...#/#...#/.#.#./..#../.#.#./#...#/#...#
+Y #...#/#...#/.#.#./..#../..#../..#../..#..
+Z ####/...#/...#/.##./#.../#.../####
+0 .##./#..#/#.##/#.##/##.#/#..#/.##.
+1 .#./##./.#./.#./.#./.#./###
+2 .##./#..#/...#/..#./.#../#.../####
+3 ###./...#/...#/.##./...#/...#/###.
+4 #..#/#..#/#..#/####/...#/...#/...#
+5 ####/#.../#.../###./...#/...#/###.
+6 .##./#.../#.../###./#..#/#..#/.##.
+7 ####/...#/...#/..#./..#./.#../.#..
+8 .##./#..#/#..#/.##./#..#/#..#/.##.
+9 .##./#..#/#..#/.###/...#/...#/.##.
+! #/#/#/#/#/./#
+? .##./#..#/...#/..#./..#./..../..#.
+. ./././././././#
+, ../../../../../.#/#.
+' #/#/./././././.
+" #.#/#.#/.../.../.../.../...
+: ./#/#/./#/#/.
+; ../.#/.#/../.#/.#/#.
+- .../.../.../###/.../.../...
++ ...../..#../..#../#####/..#../..#../.....
+= .../.../###/.../###/.../...
+_ ..../..../..../..../..../..../####
+/ ..#/..#/.#./.#./.#./#../#..
+\\ #../#../.#./.#./.#./..#/..#
+( .#/#./#./#./#./#./.#
+) #./.#/.#/.#/.#/.#/#.
+[ ##/#./#./#./#./#./##
+] ##/.#/.#/.#/.#/.#/##
+< .../..#/.#./#../.#./..#/...
+> .../#../.#./..#/.#./#../...
+# ...../.#.#./#####/.#.#./#####/.#.#./.....
+* ...../#.#.#/.###./#####/.###./#.#.#/.....
+& .#../#.#./#.#./.#../#.##/#.#./.#.#
+@ .###./#...#/#.###/#.#.#/#.###/#..../.###.
+% ##..#/##.#./..#../..#../..#../.#.##/#..##
+$ ..#../.####/#.#../.###./..#.#/####./..#..
+♥ ......./.##.##./#######/#######/.#####./..###../...#...
+★ ...#.../...#.../#######/.#####./..###../.##.##./.#...#.
+☺ .#####./#.....#/#.#.#.#/#.....#/#.###.#/#.....#/.#####.
+`.replace('. ./././././././#','. ././././././#').replace("' #/#/./././././.","' #/#/././././."));
+const SMALL=parse(`
+A .#./#.#/###/#.#/#.#
+B ##./#.#/##./#.#/##.
+C .##/#../#../#../.##
+D ##./#.#/#.#/#.#/##.
+E ###/#../##./#../###
+F ###/#../##./#../#..
+G .##/#../#.#/#.#/.##
+H #.#/#.#/###/#.#/#.#
+I ###/.#./.#./.#./###
+J ..#/..#/..#/#.#/.#.
+K #.#/#.#/##./#.#/#.#
+L #../#../#../#../###
+M #...#/##.##/#.#.#/#...#/#...#
+N #..#/##.#/#.##/#..#/#..#
+O ###/#.#/#.#/#.#/###
+P ##./#.#/##./#../#..
+Q ###/#.#/#.#/###/..#
+R ##./#.#/##./#.#/#.#
+S .##/#../.#./..#/##.
+T ###/.#./.#./.#./.#.
+U #.#/#.#/#.#/#.#/###
+V #.#/#.#/#.#/#.#/.#.
+W #...#/#...#/#.#.#/##.##/#...#
+X #.#/#.#/.#./#.#/#.#
+Y #.#/#.#/.#./.#./.#.
+Z ###/..#/.#./#../###
+0 .#./#.#/#.#/#.#/.#.
+1 .#./##./.#./.#./###
+2 ##./..#/.#./#../###
+3 ##./..#/.#./..#/##.
+4 #.#/#.#/###/..#/..#
+5 ###/#../##./..#/##.
+6 .##/#../###/#.#/###
+7 ###/..#/.#./.#./.#.
+8 ###/#.#/###/#.#/###
+9 ###/#.#/###/..#/##.
+! #/#/#/./#
+? ##./..#/.#./.../.#.
+. ./././././#
+, ../../../.#/#.
+' #/#/./././.
+" #.#/#.#/.../.../...
+: ./#/./#/.
+; ../.#/../.#/#.
+- .../.../###/.../...
++ .../.#./###/.#./...
+= .../###/.../###/...
+_ .../.../.../.../###
+/ ..#/..#/.#./#../#..
+\\ #../#../.#./..#/..#
+( .#/#./#./#./.#
+) #./.#/.#/.#/#.
+[ ##/#./#./#./##
+] ##/.#/.#/.#/##
+< ..#/.#./#../.#./..#
+> #../.#./..#/.#./#..
+# .#.#./#####/.#.#./#####/.#.#.
+* .../#.#/.#./#.#/...
+& .#../#.#./.#../#.#./.#.#
+@ .###./#.###/#.#.#/#.##./.###.
+% #.#/..#/.#./#../#.#
+$ .##/##./.#./.##/##.
+♥ .#.#./#####/#####/.###./..#..
+★ ..#../#####/.###./.#.#./#...#
+☺ .#.#./.#.#./...../#...#/.###.
+`.replace('. ./././././#','. ././././#').replace("' #/#/./././.","' #/#/././."));
+const FONTS={tall:{g:TALL,h:7,y:0,sp:2},small:{g:SMALL,h:5,y:1,sp:2}};
+// l/d: empty + four levels on a light/dark card. bg/ink: page [light, dark].
+const PAL={
+green:{n:'Green',l:['#eff2f5','#aceebb','#4ac26b','#2da44e','#116329'],d:['#151b23','#033a16','#196c2e','#2ea043','#56d364'],bg:['#aceebb','#04260f'],ink:['#06280f','#d3f8da']},
+pumpkin:{n:'Pumpkin',l:['#eff2f5','#ffe07a','#ffb020','#f0690f','#571a05'],d:['#151b23','#4d2300','#a14300','#ee7b14','#ffd257'],bg:['#ffc64d','#331400'],ink:['#331400','#ffe3a6']},
+berry:{n:'Berry',l:['#eff2f5','#ffc4dc','#ff7fb2','#dc2f7c','#7a0b42'],d:['#151b23','#4a0a2b','#93205a','#e04a90','#ffa3cb'],bg:['#ffb8d5','#360520'],ink:['#3d0722','#ffd9e8']},
+ice:{n:'Ice',l:['#eff2f5','#b3e3ff','#58b4f5','#1677d2','#0a3069'],d:['#151b23','#0a2c55','#11549b','#2f8bea','#8fd0ff'],bg:['#a6dcff','#061d3a'],ink:['#061d3a','#d2ecff']},
+lava:{n:'Lava',l:['#eff2f5','#ffc9bd','#ff8168','#dc2f1f','#6e0d0b'],d:['#151b23','#4c0f0b','#96221a','#ea4a38','#ffa48f'],bg:['#ff9c87','#380806'],ink:['#380806','#ffd8cf']}};
+const YEAR=53,CELL=12,STEP=15;
+const DEF={text:'Hello world',pal:'green',mode:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',size:'auto',shade:'mixed',frame:'full',scale:'2',noise:15,cap:'',seed:7,edits:[]};
+const root=document.documentElement;
+if(root.dataset.theme)DEF.mode=root.dataset.theme==='dark'?'dark':'light';
+let S={...DEF};
+try{S={...S,...JSON.parse(localStorage.getItem('commit-letters')||'{}')}}catch{}
+S={...S,...(window.claude?.hot?.data||{})};
+if(!PAL[S.pal])S.pal='green';
+window.claude?.hot?.snapshot?.(()=>S);
+
+const clean=t=>{
+  const out=[];let bad=false;
+  for(const ch of t.replace(/[❤💚💙🧡💜]/gu,'♥').replace(/[⭐🌟]/gu,'★').replace(/[🙂😀😊]/gu,'☺').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/…/g,'...').normalize('NFD').replace(/[\u0300-\u036f\ufe0f]/g,'').toUpperCase()){
+    if(/\s/.test(ch)||TALL[ch])out.push(ch);else bad=true}
+  return{t:out.join(''),bad}};
+const width=(s,f)=>{let w=0;for(const c of s)w+=c===' '?f.sp:f.g[c][0].length+1;return Math.max(0,w-1)};
+// Biggest letters first, then a second line, then small letters, then a wider graph.
+function layout(){
+  const{t,bad}=clean(S.text);
+  const hard=t.split('\n').map(s=>s.trim().replace(/\s+/g,' ')).filter(Boolean);
+  const names=S.size==='auto'?['tall','small']:[S.size];
+  const one=hard.join(' '),words=one.split(' ');
+  const split=f=>{let best=[one],w=width(one,f);
+    for(let i=1;i<words.length;i++){const p=[words.slice(0,i).join(' '),words.slice(i).join(' ')],m=Math.max(...p.map(s=>width(s,f)));if(m<w){w=m;best=p}}
+    return best};
+  let lines,f;
+  for(const n of names){f=FONTS[n];
+    for(const c of hard.length>1?[[hard[0],hard.slice(1).join(' ')]]:[[one],split(f)]){lines=c;if(Math.max(...c.map(s=>width(s,f)))<=YEAR)return{lines,f,cols:YEAR,bad}}}
+  return{lines,f,cols:Math.max(...lines.map(s=>width(s,f)))+2,bad}}
+const rnd=(...a)=>{let h=2166136261;for(const x of a){h=Math.imul(h^x,16777619);h^=h>>>13}h=Math.imul(h^h>>>15,2246822507);return((h^h>>>13)>>>0)/4294967296};
+function build(){
+  const L=layout();
+  L.grid=L.lines.map((s,n)=>{
+    const g=Array.from({length:L.cols},(_,c)=>Array.from({length:7},(_,r)=>rnd(S.seed,n,c,r,1)<S.noise/100?1:0));
+    let x=Math.floor((L.cols-width(s,L.f))/2);
+    for(const ch of s){if(ch===' '){x+=L.f.sp;continue}
+      const G=L.f.g[ch];
+      G.forEach((row,r)=>[...row].forEach((d,c)=>{if(d==='#')g[x+c][r+L.f.y]=S.shade==='solid'?4:rnd(S.seed,n,x+c,r,2)<.45?3:4}));
+      x+=G[0].length+1}
+    return g});
+  for(const[n,c,r,v]of S.edits)if(L.grid[n]?.[c])L.grid[n][c][r]=v;
+  L.total=0;L.grid.forEach((g,n)=>g.forEach((col,c)=>col.forEach((v,r)=>{if(v)L.total+=v*3-2+Math.floor(rnd(S.seed,n,c,r,3)*3)})));
+  return L}
+function geo(L){
+  const full=S.frame==='full',n=L.grid.length,gw=L.cols*STEP-3,gh=7*STEP-3,gap=full?22:STEP+3;
+  const x=full?70:8,y=full?92:8;
+  return{full,gw,gh,gap,x,y,w:gw+x+(full?30:8),h:y+n*gh+(n-1)*gap+(full?62:8)}}
+const autoCap=L=>`${L.total.toLocaleString('en-US')} contributions, all to say “${S.text.trim().replace(/\s+/g,' ')||'nothing yet'}”`;
+const months=cols=>{const y=new Date().getFullYear(),j=new Date(y,0,1).getDay(),o=[];let last=-1;
+  for(let c=0;c<cols;c++){const d=new Date(y,0,1-j+c*7+(c?0:6));if(d.getMonth()!==last){last=d.getMonth();if(c<cols-2)o.push([c,d.toLocaleString('en-US',{month:'short'})])}}return o};
+function draw(cv,L,scale,old,t){
+  const G=geo(L),P=PAL[S.pal][S.mode==='dark'?'d':'l'],dk=S.mode==='dark',x=cv.getContext('2d');
+  const W=Math.round(G.w*scale),H=Math.round(G.h*scale);
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  x.setTransform(scale,0,0,scale,0,0);x.clearRect(0,0,G.w,G.h);
+  const font='-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif',ink=dk?'#f0f6fc':'#1f2328',mut=dk?'#9198a1':'#59636e';
+  const box=(a,b,w,h,r)=>{x.beginPath();x.roundRect(a,b,w,h,r)};
+  const cell=(a,b,v,k=1)=>{const s=CELL*k,o=(CELL-s)/2;x.fillStyle=P[v];box(a+o,b+o,s,s,2.5*k);x.fill();if(k===1){x.strokeStyle=dk?'#ffffff0d':'#1f23280d';x.lineWidth=1;box(a+.5,b+.5,CELL-1,CELL-1,2);x.stroke()}};
+  x.textBaseline='alphabetic';
+  if(G.full){
+    x.fillStyle=dk?'#0d1117':'#ffffff';x.fillRect(0,0,G.w,G.h);
+    x.fillStyle=ink;x.font='18px '+font;x.fillText(S.cap.trim()||autoCap(L),18,33,G.w-36);
+    x.strokeStyle=dk?'#3d444d':'#d1d9e0';x.lineWidth=1;box(16.5,48.5,G.w-33,G.h-65,6);x.stroke();
+    x.fillStyle=ink;x.font='13px '+font;for(const[c,m]of months(L.cols))x.fillText(m,G.x+c*STEP,G.y-10);
+    const ly=G.h-41,lx=G.w-30-34;x.fillStyle=mut;x.fillText('More',lx,ly+10);
+    for(let i=0;i<5;i++)cell(lx-6-(5-i)*STEP,ly,i);
+    x.fillStyle=mut;x.textAlign='right';x.fillText('Less',lx-6-5*STEP-6,ly+10);x.textAlign='left'}
+  L.grid.forEach((g,n)=>{const oy=G.y+n*(G.gh+G.gap);
+    if(G.full){x.fillStyle=ink;x.font='13px '+font;['Mon','Wed','Fri'].forEach((d,i)=>x.fillText(d,30,oy+(i*2+1)*STEP+11))}
+    g.forEach((col,c)=>col.forEach((v,r)=>{
+      const was=old?old[n]?.[c]?.[r]??0:v;let k=1,s=v;
+      if(was!==v){const p=Math.min(1,(t-c*7-r*5)/200);if(p<=0)s=was;else if(p<1)k=.35+.65*p*(2-p)}
+      cell(G.x+c*STEP,oy+r*STEP,s,k)}))})}
+
+const cv=$('card');let cur=null,raf=0;
+const still=matchMedia('(prefers-reduced-motion:reduce)');
+function update(animate=true){
+  const old=cur?.grid;cur=build();
+  const P=PAL[S.pal];root.style.setProperty('--bg',`light-dark(${P.bg})`);root.style.setProperty('--ink',`light-dark(${P.ink})`);
+  const said=cur.lines.join(' ').trim();
+  cv.setAttribute('aria-label',said?`Activity graph spelling ${said}`:'Empty activity graph');
+  $('cap').placeholder=autoCap(cur);$('undo').disabled=!S.edits.length;$('git').disabled=!said||cur.cols>YEAR;
+  $('status').textContent=(cur.bad?'Some characters have no dot version, so they are left out. ':'')+(!said?'Type something to fill the graph.':cur.cols>YEAR?`${cur.cols} weeks wide, longer than a real year. Fewer words will fit ${YEAR}.`:`Fits a real ${YEAR}-week year${cur.lines.length>1?', on two lines':''}. Click any dot to change it.`);
+  try{localStorage.setItem('commit-letters',JSON.stringify(S))}catch{}
+  cancelAnimationFrame(raf);const q=Math.max(2,Math.min(3,devicePixelRatio||1)),L=cur;
+  if(!animate||!old||still.matches){draw(cv,L,q);return}
+  const t0=performance.now(),end=L.cols*7+240;
+  const tick=()=>{const t=performance.now()-t0;if(t>=end)return draw(cv,L,q);draw(cv,L,q,old,t);raf=requestAnimationFrame(tick)};tick()}
+
+// options
+const radio=(name,v,html,label)=>`<label class="pick"><input type="radio" name="${name}" id="${name}-${v}" value="${v}" aria-label="${label}">${html}</label>`;
+document.querySelectorAll('[data-radio]').forEach(e=>e.innerHTML=e.dataset.v.split(',').map(p=>{const[v,n]=p.split(':');return radio(e.dataset.radio,v,n,n)}).join(''));
+$('pal').lastElementChild.innerHTML=Object.entries(PAL).map(([k,p])=>radio('pal',k,p.l.slice(1).map(c=>`<i style="background:${c}"></i>`).join(''),p.n)).join('');
+const IDEAS=['Ship it','Hire me','Works on my machine','I ♥ open source'];
+$('ideas').innerHTML=IDEAS.map(t=>`<button type="button" data-t="${t}">${t}</button>`).join('')+[['♥','heart'],['★','star'],['☺','smiley']].map(([s,n])=>`<button type="button" data-s="${s}" aria-label="Add a ${n}">${s}</button>`).join('');
+const form=$('opts'),ta=$('text');
+ta.value=S.text;$('noise').value=S.noise;$('cap').value=S.cap;
+for(const k of['pal','mode','size','shade','frame','scale'])if(form.elements[k])form.elements[k].value=S[k];
+form.addEventListener('submit',e=>e.preventDefault());
+form.addEventListener('input',e=>{const t=e.target,k=t.name||t.id;S[k]=k==='noise'?+t.value:t.value;if(k==='size')S.edits=[];update()});
+const setText=v=>{const p=v.split('\n');if(p.length>2){v=p[0]+'\n'+p.slice(1).join(' ')}v=v.slice(0,60);if(ta.value!==v)ta.value=v;S.text=v;S.edits=[];update()};
+ta.addEventListener('input',()=>setText(ta.value));
+$('ideas').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.t)setText(b.dataset.t);else if(ta.value.length<60){ta.setRangeText(b.dataset.s,ta.selectionStart,ta.selectionEnd,'end');setText(ta.value)}});
+$('shuffle').onclick=()=>{S.seed=Math.floor(Math.random()*1e9);update()};
+$('undo').onclick=()=>{S.edits.pop();update()};
+
+// painting: click steps through the shades, a mouse drag carries the shade along
+const hit=e=>{const b=cv.getBoundingClientRect(),G=geo(cur),k=G.w/b.width,x=(e.clientX-b.left)*k-G.x,y=(e.clientY-b.top)*k-G.y;
+  const n=Math.floor(y/(G.gh+G.gap)),r=Math.floor((y-n*(G.gh+G.gap))/STEP),c=Math.floor(x/STEP);
+  return n>=0&&n<cur.grid.length&&r>=0&&r<7&&c>=0&&c<cur.cols?[n,c,r]:null};
+let brush=null;
+const paint=(h,v)=>{S.edits.push([...h,v]);update(false)};
+cv.addEventListener('click',e=>{if(e.pointerType==='mouse')return;const h=hit(e);if(h)paint(h,(cur.grid[h[0]][h[1]][h[2]]+1)%5)});
+cv.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button)return;const h=hit(e);if(h){brush=(cur.grid[h[0]][h[1]][h[2]]+1)%5;cv.setPointerCapture(e.pointerId);paint(h,brush)}});
+cv.addEventListener('pointermove',e=>{if(brush===null)return;const h=hit(e);if(h&&cur.grid[h[0]][h[1]][h[2]]!==brush)paint(h,brush)});
+for(const n of['pointerup','pointercancel'])cv.addEventListener(n,()=>brush=null);
+
+// export
+let dl=null;if(window.claude?.use)window.claude.use('downloads').then(d=>dl=d).catch(()=>{});
+const show=url=>{$('dlgi').src=url;$('dlgi').alt=cv.getAttribute('aria-label');$('dlg').showModal()};
+$('dlgx').onclick=()=>$('dlg').close();
+const fileName=()=>cur.lines.join(' ').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'commit-letters';
+async function give(blob,name,fallback){
+  if(dl){try{await dl.save({filename:name,data:blob});$('status').textContent=`Saved ${name}.`}catch(e){if(e?.code==='declined')$('status').textContent='Not saved. Press the button to try again.';else fallback()}}
+  else if(window.claude)fallback();
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);$('status').textContent=`Saved ${name}.`}}
+$('save').onclick=()=>{
+  const out=document.createElement('canvas');draw(out,cur,+S.scale);
+  const url=out.toDataURL('image/png'),bin=atob(url.split(',')[1]),blob=new Blob([Uint8Array.from(bin,c=>c.charCodeAt(0))],{type:'image/png'});
+  const name=fileName()+'.png';
+  give(blob,name,()=>show(url))};
+// the dots as data, for paint.mjs in the repository: one string per weekday, one digit per week
+$('git').onclick=()=>{
+  const data={app:'commit-letters',text:cur.lines.join('\n'),lines:cur.grid.map(g=>[0,1,2,3,4,5,6].map(r=>g.map(col=>col[r]).join('')))};
+  give(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}),fileName()+'.json',()=>$('status').textContent='This view can’t save files. Open the page in a browser to save for Git.')};
+update(false);
+}
+</script>
+</body>
+</html>
