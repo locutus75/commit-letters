@@ -4,7 +4,7 @@ Type a few words and see them spelled out in contribution graph dots, on one or 
 
 ## Use the app
 
-Open `index.html` in a browser. There is nothing to install or build.
+Open https://locutus75.github.io/commit-letters/, or open `index.html` from this repository in a browser. There is nothing to install or build.
 
 - Long text gets smaller letters, then a graph wider than 53 weeks. A wider graph works for a PNG but not for Git.
 - Press Enter to choose where the second line starts.
